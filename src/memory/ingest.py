@@ -286,8 +286,8 @@ async def process_pending(session: AsyncSession, limit: int = 1) -> int:
         select(IngestJob.id)
         .where(IngestJob.status == "pending",
                IngestJob.updated_at <= sql(
-                   "now() - make_interval(mins => least(60, power(2, ingest_jobs.attempts + "
-                   "coalesce((ingest_jobs.result->>'_outages')::int, 0))::int - 1))"))
+                   "now() - make_interval(mins => least(60, power(2, least(6, ingest_jobs.attempts + "
+                   "coalesce((ingest_jobs.result->>'_outages')::int, 0)))::int - 1))"))
         .order_by(IngestJob.id).limit(limit).with_for_update(skip_locked=True)
     )).scalars().all()
     for job_id in ids:

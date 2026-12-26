@@ -168,3 +168,25 @@ async def test_reapplying_to_the_same_company_within_60_days_is_one_application(
     assert await _is_duplicate_episode(session, "applied", now, vec, ["company:acme", "topic:job-search"])
     assert not await _is_duplicate_episode(session, "applied", now, vec, ["company:globex", "topic:job-search"])
     assert not await _is_duplicate_episode(session, "applied", now + timedelta(days=90), vec, ["company:acme"])
+
+
+async def test_backoff_survives_a_long_outage(session, monkeypatch):
+    """2^n used to be cast to int before the 1h cap: at n >= 31 the query itself failed, for every job."""
+    from datetime import timedelta
+    ran = []
+
+    async def fake_process(_session, job, *a, **k):
+        ran.append(job.id)
+    monkeypatch.setattr(ingest, "process_job", fake_process)
+
+    waiting, _ = await ingest.enqueue(session, "failed through a long outage, just now", agent="t")
+    due, _ = await ingest.enqueue(session, "failed through a long outage, 2h ago", agent="t")
+    fresh, _ = await ingest.enqueue(session, "new job", agent="t")
+    now = datetime.now(timezone.utc)
+    for job_id, outages, age in ((waiting, 5000, timedelta(0)), (due, 31, timedelta(hours=2))):
+        job = await session.get(IngestJob, job_id)
+        job.result, job.updated_at = {"_outages": outages}, now - age
+    await session.commit()
+
+    await ingest.process_pending(session, limit=5)
+    assert ran == [due, fresh]
